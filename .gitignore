@@ -18,3 +18,10 @@ debug/
 input_files/
 output/
 temp/
+
+# Local testing scripts
+test_*.py
+debug_*.py
+dump_*.py
+quick_*.py
+

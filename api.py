@@ -1,10 +1,13 @@
 import os
 import shutil
 import json
+import uuid
 import asyncio
+from typing import Dict, Any
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from dotenv import load_dotenv
 
 # .env 로드
@@ -17,9 +20,13 @@ if not os.environ.get("DEEPSEEK_API_KEY"):
 # FastAPI 앱 생성
 app = FastAPI(
     title="Seteuk AI Backend",
-    description="생기부 PDF 파일을 분석하여 정형화된 JSON 데이터로 반환하는 API",
-    version="1.0.0"
+    description="생기부 PDF 파일을 비동기로 분석하여 정형화된 JSON 데이터로 반환하는 API",
+    version="1.1.0"
 )
+
+# 메모리 기반 상태 관리 딕셔너리
+# 구조: TASKS[task_id] = {"status": "pending"|"processing"|"completed"|"failed", "result": dict, "error": str}
+TASKS: Dict[str, Dict[str, Any]] = {}
 
 # 디렉토리 설정
 TEMP_DIR = Path("temp")
@@ -27,7 +34,6 @@ OUTPUT_DIR = Path("output")
 TEMP_DIR.mkdir(exist_ok=True)
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-# 그래프 빌드는 앱 시작 시 한 번만 수행해도 됩니다.
 from pipeline.graph import build_graph
 pipeline_graph = build_graph()
 
@@ -60,55 +66,79 @@ def run_pipeline_sync(input_path: Path, output_path: Path) -> dict:
     }
     
     # LangGraph 실행
-    result_state = pipeline_graph.invoke(initial_state)
-    return result_state
+    return pipeline_graph.invoke(initial_state)
+
+async def process_pdf_task(task_id: str, input_path: Path, output_path: Path):
+    """백그라운드에서 실행될 작업"""
+    TASKS[task_id]["status"] = "processing"
+    try:
+        # LangGraph 실행을 별도 스레드에서 비동기로 대기
+        result_state = await asyncio.to_thread(run_pipeline_sync, input_path, output_path)
+        
+        json_output_path = output_path.with_suffix(".json")
+        if not json_output_path.exists():
+            raise FileNotFoundError("결과 JSON 파일이 생성되지 않았습니다.")
+            
+        with json_output_path.open("r", encoding="utf-8") as f:
+            final_data = json.load(f)
+            
+        final_data["errors"] = result_state.get("errors", [])
+        final_data["time_logs"] = result_state.get("time_logs", [])
+        
+        # 상태 업데이트
+        TASKS[task_id]["status"] = "completed"
+        TASKS[task_id]["result"] = final_data
+
+    except Exception as e:
+        TASKS[task_id]["status"] = "failed"
+        TASKS[task_id]["error"] = str(e)
+    finally:
+        if input_path.exists():
+            input_path.unlink()
 
 @app.post("/analyze")
-async def analyze_document(file: UploadFile = File(...)):
+async def analyze_document(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="PDF 파일만 업로드 가능합니다.")
     
-    # 고유 파일명 생성 (충돌 방지)
-    import uuid
-    file_id = str(uuid.uuid4())
-    input_path = TEMP_DIR / f"{file_id}.pdf"
-    output_path = OUTPUT_DIR / f"{file_id}.md"
+    task_id = str(uuid.uuid4())
+    input_path = TEMP_DIR / f"{task_id}.pdf"
+    output_path = OUTPUT_DIR / f"{task_id}.md"
     
     try:
         # 파일 저장
         with input_path.open("wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
             
-        # 파이프라인을 별도 스레드에서 실행 (event loop 충돌 회피)
-        result_state = await asyncio.to_thread(run_pipeline_sync, input_path, output_path)
+        # 초기 상태 저장
+        TASKS[task_id] = {
+            "status": "pending",
+            "result": None,
+            "error": None
+        }
         
-        if result_state.get("errors"):
-            # 에러가 발생한 경우 로깅하거나 함께 반환
-            pass
-            
-        # generate_output.py 에서 생성한 JSON 파일 경로
-        json_output_path = output_path.with_suffix(".json")
+        # 백그라운드 작업 등록
+        background_tasks.add_task(process_pdf_task, task_id, input_path, output_path)
         
-        if not json_output_path.exists():
-            raise HTTPException(status_code=500, detail="결과 JSON 파일이 생성되지 않았습니다.")
-            
-        # JSON 결과 읽어서 반환
-        with json_output_path.open("r", encoding="utf-8") as f:
-            final_data = json.load(f)
-            
-        # 에러와 타임 로그도 포함
-        final_data["errors"] = result_state.get("errors", [])
-        final_data["time_logs"] = result_state.get("time_logs", [])
-        
-        return JSONResponse(content=final_data)
+        # 클라이언트에게는 즉시 task_id 반환
+        return JSONResponse(status_code=202, content={
+            "task_id": task_id,
+            "status": "pending",
+            "message": "분석 작업이 예약되었습니다. GET /status/{task_id} 를 통해 상태를 확인하세요."
+        })
         
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"분석 중 오류 발생: {str(e)}")
-        
-    finally:
-        # 임시 파일 정리 (원할 경우 output 파일도 정리 가능)
         if input_path.exists():
             input_path.unlink()
+        raise HTTPException(status_code=500, detail=f"파일 업로드 및 작업 예약 중 오류 발생: {str(e)}")
+
+@app.get("/status/{task_id}")
+async def get_status(task_id: str):
+    task = TASKS.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="해당 작업 ID를 찾을 수 없습니다.")
+        
+    return JSONResponse(content=task)
 
 @app.get("/health")
 def health_check():
