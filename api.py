@@ -28,9 +28,10 @@ app = FastAPI(
 # 구조: TASKS[task_id] = {"status": "pending"|"processing"|"completed"|"failed", "result": dict, "error": str}
 TASKS: Dict[str, Dict[str, Any]] = {}
 
-# 디렉토리 설정
-TEMP_DIR = Path("temp")
-OUTPUT_DIR = Path("output")
+# 디렉토리 설정 (절대 경로 사용 - Render 환경에서 cwd 불일치 방지)
+BASE_DIR = Path(__file__).parent
+TEMP_DIR = BASE_DIR / "temp"
+OUTPUT_DIR = BASE_DIR / "output"
 TEMP_DIR.mkdir(exist_ok=True)
 OUTPUT_DIR.mkdir(exist_ok=True)
 
@@ -82,14 +83,19 @@ async def process_pdf_task(task_id: str, input_path: Path, output_path: Path):
         # LangGraph 실행을 별도 스레드에서 비동기로 대기
         result_state = await asyncio.to_thread(run_pipeline_sync, input_path, output_path)
         
+        # 파이프라인 내부 오류 확인
+        pipeline_errors = result_state.get("errors", [])
+        if pipeline_errors:
+            print(f"[task {task_id}] 파이프라인 오류: {pipeline_errors}")
+        
         json_output_path = output_path.with_suffix(".json")
         if not json_output_path.exists():
-            raise FileNotFoundError("결과 JSON 파일이 생성되지 않았습니다.")
+            raise FileNotFoundError(f"결과 JSON 파일이 생성되지 않았습니다. doc_type={result_state.get('doc_type')}, errors={pipeline_errors}")
             
         with json_output_path.open("r", encoding="utf-8") as f:
             final_data = json.load(f)
             
-        final_data["errors"] = result_state.get("errors", [])
+        final_data["errors"] = pipeline_errors
         final_data["time_logs"] = result_state.get("time_logs", [])
         
         # 상태 업데이트
@@ -97,6 +103,9 @@ async def process_pdf_task(task_id: str, input_path: Path, output_path: Path):
         TASKS[task_id]["result"] = final_data
 
     except Exception as e:
+        import traceback
+        tb = traceback.format_exc()
+        print(f"[task {task_id}] EXCEPTION:\n{tb}")
         TASKS[task_id]["status"] = "failed"
         TASKS[task_id]["error"] = str(e)
     finally:

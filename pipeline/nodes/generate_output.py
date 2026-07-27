@@ -70,5 +70,9 @@ def generate_unsupported(state: PipelineState) -> dict:
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("# Not Supported File\n\n이 파일은 생기부 파일이 아닙니다.\n")
+    # JSON 파일도 생성 (API에서 존재 여부로 완료 판단하므로 필수)
+    json_output_path = os.path.splitext(output_path)[0] + ".json"
+    with open(json_output_path, "w", encoding="utf-8") as f:
+        json.dump({"error": "지원하지 않는 문서 형식입니다.", "doc_type": state.get("doc_type", "기타")}, f, ensure_ascii=False, indent=2)
     print(f"[generate_unsupported] 저장 완료: {output_path}")
     return {}
