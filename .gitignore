@@ -1,0 +1,20 @@
+# Secrets and environment
+.env
+
+# MacOS
+.DS_Store
+
+# Agent workspace
+.agents/
+
+# Python caches and virtual environments
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Sensitive data and test files
+debug/
+input_files/
+output/
+temp/
