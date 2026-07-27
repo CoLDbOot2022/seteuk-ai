@@ -145,11 +145,12 @@ async def _process_block_async(llm, prompt, block_dict: dict, section_name: str)
         print(f"[LLM Error] {section_name} 블록 처리 중 오류: {e}")
         return []
 
-async def _process_all_blocks(llm, prompt, blocks: list[dict], section_name: str, concurrency: int = 5) -> list[dict]:
-    semaphore = asyncio.Semaphore(concurrency)
-    
+# Render 무료 플랜(512MB RAM) OOM 방지를 위해 전역 동시성 제한 (최대 3개 동시 호출)
+GLOBAL_SEMAPHORE = asyncio.Semaphore(3)
+
+async def _process_all_blocks(llm, prompt, blocks: list[dict], section_name: str) -> list[dict]:
     async def _sem_task(block_dict):
-        async with semaphore:
+        async with GLOBAL_SEMAPHORE:
             return await _process_block_async(llm, prompt, block_dict, section_name)
 
     tasks = [_sem_task(block) for block in blocks]
@@ -159,6 +160,7 @@ async def _process_all_blocks(llm, prompt, blocks: list[dict], section_name: str
     for res_list in results:
         combined.extend(res_list)
     return combined
+
 
 def extract_with_llm(state: PipelineState) -> dict:
     start_time = time.time()
