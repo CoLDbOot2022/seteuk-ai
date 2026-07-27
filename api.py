@@ -34,8 +34,15 @@ OUTPUT_DIR = Path("output")
 TEMP_DIR.mkdir(exist_ok=True)
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-from pipeline.graph import build_graph
-pipeline_graph = build_graph()
+# 그래프는 첫 요청 시점에 한 번만 초기화 (메모리 절약을 위한 Lazy Loading)
+_pipeline_graph = None
+
+def get_pipeline_graph():
+    global _pipeline_graph
+    if _pipeline_graph is None:
+        from pipeline.graph import build_graph
+        _pipeline_graph = build_graph()
+    return _pipeline_graph
 
 def run_pipeline_sync(input_path: Path, output_path: Path) -> dict:
     """별도 스레드에서 실행할 동기 파이프라인 함수"""
@@ -66,7 +73,7 @@ def run_pipeline_sync(input_path: Path, output_path: Path) -> dict:
     }
     
     # LangGraph 실행
-    return pipeline_graph.invoke(initial_state)
+    return get_pipeline_graph().invoke(initial_state)
 
 async def process_pdf_task(task_id: str, input_path: Path, output_path: Path):
     """백그라운드에서 실행될 작업"""
