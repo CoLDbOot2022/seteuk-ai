@@ -343,13 +343,13 @@ def extract_rule_based(state: PipelineState) -> dict:
     match = re.search(r"봉\s*사\s*활\s*동\s*실\s*적", creative_text)
     if match:
         creative_text = creative_text[:match.start()]
-    creative_blocks = slice_unstructured_blocks_with_context(creative_text, r"(?m)^\s*(\[?[1-3]학년\]?|[1-3]\s+)")
+    creative_blocks = slice_unstructured_blocks_with_context(creative_text, r"(?m)^\s*(\[?[1-3]학년\]?|[1-3]\b)")
     if not creative_blocks:
         creative_blocks = [{"grade": 1, "semester": 0, "text": b} for b in [_clean_unstructured_block(creative_text)] if len(b.replace(" ", "")) > 10]
         
     # 행특 (1학년, 2학년 등 패턴)
     behavioral_text = sections.get("behavioral_summary", "")
-    behavioral_blocks = slice_unstructured_blocks_with_context(behavioral_text, r"(?m)^\s*(\[?[1-3]학년\]?|[1-3]\s+)")
+    behavioral_blocks = slice_unstructured_blocks_with_context(behavioral_text, r"(?m)^\s*(\[?[1-3]학년\]?|[1-3]\b)")
 
     elapsed = time.time() - start_time
     time_log = f"[extract_rule_based] 완료 - 소요 시간: {elapsed:.2f}초 | 쪼개진 블록 수 - 세특: {len(subject_blocks)}, 창체: {len(creative_blocks)}, 행특: {len(behavioral_blocks)}"
