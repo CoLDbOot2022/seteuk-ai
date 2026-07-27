@@ -183,14 +183,16 @@ def extract_with_llm(state: PipelineState) -> dict:
 
     try:
         t0 = time.time()
-        subject_results = loop.run_until_complete(_process_all_blocks(llm, SUBJECT_PROMPT, subject_blocks, "교과 세부능력및특기사항"))
-        t1 = time.time()
-
-        creative_results = loop.run_until_complete(_process_all_blocks(llm, CREATIVE_PROMPT, creative_blocks, "창의적 체험활동상황"))
-        t2 = time.time()
-
-        behavioral_results = loop.run_until_complete(_process_all_blocks(llm, BEHAVIORAL_PROMPT, behavioral_blocks, "행동특성 및 종합의견"))
-        t3 = time.time()
+        
+        # 병렬로 세특, 창체, 행특 실행
+        subject_task = _process_all_blocks(llm, SUBJECT_PROMPT, subject_blocks, "교과 세부능력및특기사항")
+        creative_task = _process_all_blocks(llm, CREATIVE_PROMPT, creative_blocks, "창의적 체험활동상황")
+        behavioral_task = _process_all_blocks(llm, BEHAVIORAL_PROMPT, behavioral_blocks, "행동특성 및 종합의견")
+        
+        subject_results, creative_results, behavioral_results = loop.run_until_complete(
+            asyncio.gather(subject_task, creative_task, behavioral_task)
+        )
+        t_end = time.time()
     finally:
         loop.close()
 
@@ -200,9 +202,7 @@ def extract_with_llm(state: PipelineState) -> dict:
     time_logs = list(state.get("time_logs", []))
     time_log = (
         f"[extract_with_llm] 전체 완료 - 총 {elapsed:.2f}초\n"
-        f"  - 세특 ({len(subject_blocks)}개): {t1 - t0:.2f}초\n"
-        f"  - 창체 ({len(creative_blocks)}개): {t2 - t1:.2f}초\n"
-        f"  - 행특 ({len(behavioral_blocks)}개): {t3 - t2:.2f}초"
+        f"  - 세특 ({len(subject_blocks)}개), 창체 ({len(creative_blocks)}개), 행특 ({len(behavioral_blocks)}개) 동시 병렬 처리 완료"
     )
     time_logs.append(time_log)
     print(time_log)
