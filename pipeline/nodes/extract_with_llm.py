@@ -145,8 +145,8 @@ async def _process_block_async(llm, prompt, block_dict: dict, section_name: str)
         print(f"[LLM Error] {section_name} 블록 처리 중 오류: {e}")
         return []
 
-# Render 무료 플랜(512MB RAM) OOM 방지를 위해 전역 동시성 제한 (최대 3개 동시 호출)
-GLOBAL_SEMAPHORE = asyncio.Semaphore(3)
+# 동시성 상향 조정 (최대 15개 동시 호출)
+GLOBAL_SEMAPHORE = asyncio.Semaphore(15)
 
 async def _process_all_blocks(llm, prompt, blocks: list[dict], section_name: str) -> list[dict]:
     async def _sem_task(block_dict):
