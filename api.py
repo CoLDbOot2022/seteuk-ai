@@ -47,6 +47,11 @@ def get_pipeline_graph():
 
 def run_pipeline_sync(input_path: Path, output_path: Path) -> dict:
     """별도 스레드에서 실행할 동기 파이프라인 함수"""
+    # asyncio.to_thread로 실행되는 스레드에는 이벤트 루프가 없으므로 직접 생성
+    import asyncio
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
     initial_state = {
         "input_path":         str(input_path),
         "output_path":        str(output_path),
@@ -72,9 +77,12 @@ def run_pipeline_sync(input_path: Path, output_path: Path) -> dict:
         "ideation_insights":  [],
         "errors":             [],
     }
-    
-    # LangGraph 실행
-    return get_pipeline_graph().invoke(initial_state)
+
+    try:
+        return get_pipeline_graph().invoke(initial_state)
+    finally:
+        loop.close()
+
 
 async def process_pdf_task(task_id: str, input_path: Path, output_path: Path):
     """백그라운드에서 실행될 작업"""

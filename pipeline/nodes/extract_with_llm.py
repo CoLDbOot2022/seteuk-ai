@@ -165,7 +165,7 @@ def extract_with_llm(state: PipelineState) -> dict:
     
     api_key = os.environ.get("DEEPSEEK_API_KEY", "")
     llm = ChatOpenAI(
-        model="deepseek-chat", 
+        model="deepseek-v4-flash", 
         api_key=api_key, 
         base_url="https://api.deepseek.com",
         temperature=0.1,
@@ -178,17 +178,22 @@ def extract_with_llm(state: PipelineState) -> dict:
     
     print(f"[extract_with_llm] LLM 호출 시작 (세특: {len(subject_blocks)}블록, 창체: {len(creative_blocks)}블록, 행특: {len(behavioral_blocks)}블록)")
     
-    loop = asyncio.get_event_loop()
-    
-    t0 = time.time()
-    subject_results = loop.run_until_complete(_process_all_blocks(llm, SUBJECT_PROMPT, subject_blocks, "교과 세부능력및특기사항"))
-    t1 = time.time()
-    
-    creative_results = loop.run_until_complete(_process_all_blocks(llm, CREATIVE_PROMPT, creative_blocks, "창의적 체험활동상황"))
-    t2 = time.time()
-    
-    behavioral_results = loop.run_until_complete(_process_all_blocks(llm, BEHAVIORAL_PROMPT, behavioral_blocks, "행동특성 및 종합의견"))
-    t3 = time.time()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    try:
+        t0 = time.time()
+        subject_results = loop.run_until_complete(_process_all_blocks(llm, SUBJECT_PROMPT, subject_blocks, "교과 세부능력및특기사항"))
+        t1 = time.time()
+
+        creative_results = loop.run_until_complete(_process_all_blocks(llm, CREATIVE_PROMPT, creative_blocks, "창의적 체험활동상황"))
+        t2 = time.time()
+
+        behavioral_results = loop.run_until_complete(_process_all_blocks(llm, BEHAVIORAL_PROMPT, behavioral_blocks, "행동특성 및 종합의견"))
+        t3 = time.time()
+    finally:
+        loop.close()
+
     
     elapsed = time.time() - start_time
     
