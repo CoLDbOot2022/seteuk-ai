@@ -47,65 +47,118 @@ def _normalize_category(cat: str) -> str:
     if "영어" in cat: return "영어"
     return cat
 
-def parse_academic_performance(section_text: str) -> list[dict]:
-    results = []
-    current_grade = 0
-    last_category = ""
+KNOWN_CATEGORIES = [
+    "사회(역사/도덕포함)",
+    "기술·가정/제2외국어/한문/교양",
+    "체육·예술",
+    "국어", "수학", "영어", "과학", "사회", "체육", "예술", "기술·가정", "교양"
+]
+
+def _clean_academic_prefix(prefix: str):
+    prefix = re.sub(r"\[?[1-3]학년\]?", " ", prefix)
+    prefix = re.sub(r"8\.\s*교\s*과\s*학\s*습\s*발\s*달\s*상\s*황", " ", prefix)
     
-    # 단위, 원점수/평균(표준편차), 성취도(수강자수), 석차등급 매칭 패턴 (P/F 과목 지원 포함)
-    block_pattern = r"(\d+)\s+(P|\d+/\d+\.\d+(?:\(\d+\.\d+\))?)\s+([A-EP](?:\(\d+\))?)(?:\s+([1-9]|·)(?!\s*(?:P|\d+/\d+\.\d+)))?"
+    prefix = re.sub(r"^.*?석차\s*등급", " ", prefix)
+    prefix = re.sub(r"^.*?성취도", " ", prefix)
     
-    for line in _clean_lines(section_text):
-        # 학년 마커 찾기 (예: [1학년], 2학년)
-        grade_m = re.search(r"\[?([1-3])학년\]?", line)
-        if grade_m:
-            current_grade = int(grade_m.group(1))
-            
-        # 1. 먼저 이 줄에 성적(학기) 블록이 있는지 확인
-        blocks = list(re.finditer(block_pattern, line))
+    headers = ["교과", "과목", "1학기", "2학기", "비고", "단위수", "단위", "원점수/과목평균", "(표준편차)", "(수강자수)", "(이수자수)", "석차등급", "석차", "등급", "원점수", "과목평균"]
+    for h in headers:
+        prefix = prefix.replace(h, " ")
         
-        if blocks:
-            # 첫 번째 블록 앞의 문자열을 카테고리/과목으로 파싱
-            prefix = line[:blocks[0].start()].strip()
+    prefix = re.sub(r"\s+", " ", prefix).strip()
+    
+    prefix = prefix.replace("사회(역사/도 덕포함)", "사회(역사/도덕포함)")
+    prefix = prefix.replace("기술·가정/제 2외국어/한문/ 교양", "기술·가정/제2외국어/한문/교양")
+    prefix = prefix.replace("기술·가정/제 2외국어/한문/교양", "기술·가정/제2외국어/한문/교양")
+    
+    prefix = re.sub(r"^[^\w가-힣]+", "", prefix).strip()
+    
+    category = ""
+    subject = prefix
+    
+    for cat in KNOWN_CATEGORIES:
+        if prefix.startswith(cat):
+            category = cat
+            rem = prefix[len(cat):].strip()
+            subject = rem if rem else cat
+            break
             
-            parts = prefix.split()
-            if len(parts) >= 2:
-                # 첫 번째 단어가 전형적인 카테고리 기호나 명칭인지 확인
-                first = parts[0]
-                if "/" in first or "(" in first or ")" in first or first in ["국어", "수학", "영어", "과학", "사회", "체육", "예술", "기술·가정", "교양", "탐구"]:
-                    category = first
-                    subject = " ".join(parts[1:])
-                else:
-                    category = last_category
-                    subject = prefix
-            else:
-                category = last_category
-                subject = parts[0] if parts else ""
-                
-            if category:
-                last_category = category
-                
-            norm_category = _normalize_category(category)
+    if not category:
+        words = prefix.split()
+        if len(words) >= 2:
+            category = words[0]
+            subject = " ".join(words[1:])
+        elif len(words) == 1:
+            category = words[0]
+            subject = words[0]
             
-            # 너무 짧은 한글은 과목명이 아닐 확률이 높음
-            if len(subject) >= 2 and subject not in ["등급", "성취도", "단위"]:
-                for i, b in enumerate(blocks):
-                    raw_rank = b.group(4)
-                    results.append({
-                        "grade": current_grade if current_grade > 0 else 1,
-                        "semester": i + 1,
-                        "category": norm_category,
-                        "subject": subject,
-                        "units": int(b.group(1)),
-                        "achievement": b.group(3),
-                        "rank": raw_rank if raw_rank and raw_rank != "·" else ""
-                    })
-        else:
-            # 기록 줄이 아니면 카테고리 갱신용으로 쓸 수 있음 (예: "사회(역사/도덕포함)")
-            words = line.split()
-            if len(words) == 1 and not re.search(r"\d", words[0]):
-                last_category = words[0]
+    category = _normalize_category(category)
+    return category, subject
+
+def parse_academic_performance(section_text: str) -> list[dict]:
+    match = re.search(r"세\s*부\s*능\s*력\s*및\s*특\s*기\s*사\s*항", section_text)
+    if match:
+        section_text = section_text[:match.start()]
+
+    results = []
+    clean_text = re.sub(r"\s+", " ", section_text).strip()
+    
+    score_pattern = r"(\d+)\s+(P|\d+/\d+\.\d+(?:\(\d+\.\d+\))?)\s+([A-EP](?:\(\d+\))?)\s+([1-9]|·)"
+    matches = list(re.finditer(score_pattern, clean_text))
+    
+    i = 0
+    last_end = 0
+    
+    grade_matches = list(re.finditer(r"\[([1-3])학년\]", clean_text))
+    
+    def get_grade_at_pos(pos):
+        current_g = 1
+        for gm in grade_matches:
+            if gm.start() <= pos:
+                current_g = int(gm.group(1))
+        return current_g
+
+    while i < len(matches):
+        m1 = matches[i]
+        m2 = matches[i+1] if (i + 1 < len(matches)) else None
+        
+        is_same_subject_2nd_sem = False
+        if m2 and (m2.start() - m1.end() < 15):
+            is_same_subject_2nd_sem = True
+            
+        grade = get_grade_at_pos(m1.start())
+        prefix = clean_text[last_end:m1.start()]
+        
+        category, subject = _clean_academic_prefix(prefix)
+        
+        if subject and subject not in ["이수단위", "합계", "교과", "과목", "단위"]:
+            results.append({
+                "grade": grade,
+                "semester": 1,
+                "category": category,
+                "subject": subject,
+                "units": int(m1.group(1)),
+                "achievement": m1.group(3),
+                "rank": m1.group(4) if m1.group(4) != "·" else ""
+            })
+            
+            if is_same_subject_2nd_sem and m2:
+                results.append({
+                    "grade": grade,
+                    "semester": 2,
+                    "category": category,
+                    "subject": subject,
+                    "units": int(m2.group(1)),
+                    "achievement": m2.group(3),
+                    "rank": m2.group(4) if m2.group(4) != "·" else ""
+                })
+                last_end = m2.end()
+                i += 2
+                continue
                 
+        last_end = m1.end()
+        i += 1
+        
     return results
 
 def parse_reading(section_text: str) -> list[dict]:
