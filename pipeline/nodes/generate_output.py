@@ -36,7 +36,13 @@ def generate_output(state: PipelineState) -> dict:
     # grade, semester 순으로 정렬 (없으면 기본값 처리)
     all_activities.sort(key=lambda x: (x.get("grade", 1) or 1, x.get("semester", 0) or 0))
 
-    add_section("1. 출결, 독서 및 학업 성취 (Rule-based)", state.get("attendance", []) + state.get("reading_activities", []) + state.get("academic_performance", []))
+    add_section("1. 정형 데이터 (출결, 독서, 학업성취, 수상, 봉사)", {
+        "attendance": state.get("attendance", []),
+        "academic_performance": state.get("academic_performance", []),
+        "reading_activities": state.get("reading_activities", []),
+        "awards": state.get("awards", []),
+        "volunteer_records": state.get("volunteer_records", [])
+    })
     add_section("2. 통합 활동 타임라인 (LLM)", all_activities)
     
     # 시간 로그 추가
@@ -56,6 +62,8 @@ def generate_output(state: PipelineState) -> dict:
         "attendance": state.get("attendance", []),
         "academic_performance": state.get("academic_performance", []),
         "reading_activities": state.get("reading_activities", []),
+        "awards": state.get("awards", []),
+        "volunteer_records": state.get("volunteer_records", []),
         "activities": all_activities,
         "time_logs": state.get("time_logs", [])
     }
